@@ -66,11 +66,17 @@ interface Converted {
  * What a card's window holds and when it starts again, such as "SGD 12.40 in 1 purchase, resets 16 Oct". With
  * `converted`, each amount in another currency has what it comes to in the home currency beside it, and the amounts
  * have their sum in that currency after them: "MYR 40.00 (≈ SGD 10.00) + SGD 12.40 ≈ SGD 22.40, in 2 purchases".
+ * A window that has `ended` "reset", in the past tense.
  */
-export function describeTotals({ window, totals, count }: CardTotals, timeZone: string, converted?: Converted): string {
+export function describeTotals(
+  { window, totals, count }: CardTotals,
+  timeZone: string,
+  converted?: Converted,
+  ended = false,
+): string {
   const amounts = converted ? `${convertedTotals(totals, converted)},` : formatTotals(totals)
   const spent = count === 0 ? 'no purchases' : `${amounts} in ${count} ${count === 1 ? 'purchase' : 'purchases'}`
-  return `${spent}, resets ${formatShortDate(window.end, timeZone)}`
+  return `${spent}, ${ended ? 'reset' : 'resets'} ${formatShortDate(window.end, timeZone)}`
 }
 
 /** The amounts as `describeTotals` has them with `converted`, each rounded to the cent before they are summed. */

@@ -5,6 +5,8 @@ import { answerQuestion, type Action, type Answer } from '../ai/assistant'
 import { categoriesOf, productOf } from '../catalogue'
 import type { Deps } from '../deps'
 import { markAs } from '../domain/sorting'
+import { cardTotals } from '../domain/totals'
+import type { Month } from '../domain/window'
 import { CONFIRMABLE, Failure, log, logFailure, type Events } from '../log'
 import { findOrCreateUser, MAX_CARDS, storeFor, type User } from '../store'
 import { exchangeStoreFor } from '../store-exchanges'
@@ -13,7 +15,7 @@ import type { RichBlock, RichText } from './api'
 import { commandIn, ran } from './commands'
 import { confirmFor } from './confirming'
 import { inMessages, MAX_LENGTH, sortEnd } from './purchases'
-import { busyReply, label, spendDetails } from './replies'
+import { busyReply, label, spendDetails, spendReply } from './replies'
 import type { Asked, Deferred, Made, Reply, Sent, Tabled } from './sending'
 import { declined, type Carried } from './shared'
 import {
@@ -403,7 +405,7 @@ async function act(deps: Deps, how: Asking, actions: Action[], before: number): 
 function carriedOut(deps: Deps, how: Asking, action: Action): Promise<Came> {
   switch (action.kind) {
     case 'show':
-      return showAsked(deps, how, action.card)
+      return showAsked(deps, how, action.card, action.month)
     case 'add':
       return addAsked(deps, how, action.reading)
     case 'category':
@@ -449,12 +451,15 @@ function wentWrong(answered: number, asked: number): string {
  * order that /cards lists them in, when their user has no more of them than SHOWN_IN_FULL. A user with more is
  * shown what /spend with no card named shows: a row for each card, in the one table of one message.
  *
+ * With a `month`, each card's window that closes in that month is shown in the place of its current one. /spend has
+ * no month, so the table of a user with more cards is then built here.
+ *
  * The assistant gives the nickname of a card that its user had when it checked the call. When that card is there no
  * longer, the reply is that something could not be done. It does not say the nickname back, which is a model's text.
  *
  * Nothing here waits for a button, whatever the model had read: it only shows.
  */
-async function showAsked(deps: Deps, how: Asking, nickname?: string): Promise<Came> {
+async function showAsked(deps: Deps, how: Asking, nickname?: string, month?: Month): Promise<Came> {
   const { user, telegramId, messageId, room } = how
   if (!take(room, 1)) return 'full'
   const store = storeFor(deps.db, user.id)
@@ -462,6 +467,13 @@ async function showAsked(deps: Deps, how: Asking, nickname?: string): Promise<Ca
   if (cards.length === 0) return declined(NO_CARDS)
 
   if (nickname === undefined && cards.length > SHOWN_IN_FULL) {
+    if (month) {
+      // One query for the total of each card.
+      if (!take(room, cards.length)) return 'full'
+      const now = deps.now()
+      const totals = await cardTotals(store, cards, now, user.timezone, month)
+      return { replies: [spendReply(totals, now, user.timezone)], outcome: 'done' }
+    }
     // The command reads the user and their cards for itself, and then the total of each card.
     if (!take(room, MAX_CARDS + 2)) return 'full'
     const said = await ran(deps, telegramId, messageId, '/spend')
@@ -475,7 +487,7 @@ async function showAsked(deps: Deps, how: Asking, nickname?: string): Promise<Ca
   if (!take(room, 1 + 2 * shown.length)) return 'full'
   const now = deps.now()
   const patterns = await store.listPatterns()
-  const replies = await spendDetails(store, shown, patterns, now, user.timezone)
+  const replies = await spendDetails(store, shown, patterns, now, user.timezone, month)
   return { replies, outcome: 'done' }
 }
 

@@ -241,7 +241,8 @@ export async function reply(
         const [detail] = await spendDetails(store, [card], await store.listPatterns(), now(), timezone)
         return detail
       }
-      return spendReply(await cardTotals(store, cards, now(), timezone), timezone)
+      const at = now()
+      return spendReply(await cardTotals(store, cards, at, timezone), at, timezone)
     }
 
     case '/best': {

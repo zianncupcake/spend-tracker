@@ -8,7 +8,7 @@ import { breakDown, perCurrency } from '../domain/breakdown'
 import { groupFor, toComeByGroup } from '../domain/patterns'
 import { WINDOW_LIMIT } from '../domain/sorting'
 import type { CardTotals } from '../domain/totals'
-import { countedIn, currentWindow, dayOf, startOfDay } from '../domain/window'
+import { countedIn, currentWindow, dayOf, startOfDay, windowClosingIn, type Month } from '../domain/window'
 import { ratesFor, type Rates } from '../reference-rates'
 import type { Card, Paid, Pattern, Store } from '../store'
 import type { Connection } from '../store-connect'
@@ -103,8 +103,8 @@ export function describeCard(card: Card): string {
   return `${label(card)}: ${describeWindow(card)}${product ? `, ${product.name}` : ''}${reminder}`
 }
 
-export function spendLine(each: CardTotals, timeZone: string): string {
-  return `${label(each.card)}: ${describeTotals(each, timeZone)}`
+export function spendLine(each: CardTotals, timeZone: string, ended = false): string {
+  return `${label(each.card)}: ${describeTotals(each, timeZone, undefined, ended)}`
 }
 
 // The replies that set values out in one table, so that each value is under a header, or beside a name, that says
@@ -246,22 +246,23 @@ export function patternsReply(cards: Card[], patterns: Pattern[]): Tabled {
 }
 
 /**
- * What a user has spent on each of their cards in its current window, as /spend with no card named shows it: one
- * table, with a row for each card, and under it why some days are counted and that the totals are estimates.
+ * What a user has spent on each of their cards in a window, as /spend with no card named shows it for the current
+ * one: one table, with a row for each card, and under it why some days are counted and that the totals are estimates.
  *
  * `Spent` is what the card's window comes to, a currency at a time. Nothing spent is none of the card's own
  * currency, as in the tables of /spend with a card. `Counted` is the days of the purchases that the total counts,
  * which are the window's own or some days earlier than those: see currentWindow. `Resets` is the day on which the
- * total starts again, which is the first day of the next window. Why the days are other than the window's own is
- * said once for all the cards, when it is so of any.
+ * total starts again, which is the first day of the next window, and is `Reset` when every window had ended by
+ * `now`. Why the days are other than the window's own is said once for all the cards, when it is so of any.
  *
  * As text, a card has a line, and under that which days its total counts, when they are not its window's own.
  */
-export function spendReply(totals: CardTotals[], timeZone: string): Tabled {
+export function spendReply(totals: CardTotals[], now: Date, timeZone: string): Tabled {
   // One formatter writes all the dates: see shortDateIn.
   const shortDate = shortDateIn(timeZone)
   const why = totals.some(({ window }) => window.counts) ? [COUNTED_BY_POSTING] : []
   const below = [...why, 'Totals are estimated from bank alerts.']
+  const ended = ({ window }: CardTotals) => window.end <= now
   const rows = totals.map(({ card, window, totals: spent, count }) => {
     const nothing = [{ currency: productOf(card.product)?.homeCurrency ?? DEFAULT_CURRENCY, amountMinor: 0 }]
     const { start, end } = window.counts ?? window
@@ -270,9 +271,13 @@ export function spendReply(totals: CardTotals[], timeZone: string): Tabled {
     const resets = shortDate(window.end)
     return [card.nickname, formatTotals(spent.length > 0 ? spent : nothing), String(count), counted, resets]
   })
-  const table = tableOf(['Nickname', 'Spent', 'Purchases', 'Counted', 'Resets'], rows, [1, 2])
+  const resets = totals.every(ended) ? 'Reset' : 'Resets'
+  const table = tableOf(['Nickname', 'Spent', 'Purchases', 'Counted', resets], rows, [1, 2])
   return tabled([table, ...below.map(paragraphOf)], () => {
-    const lines = totals.flatMap((each) => [spendLine(each, timeZone), ...countedDays(each.window, shortDate)])
+    const lines = totals.flatMap((each) => [
+      spendLine(each, timeZone, ended(each)),
+      ...countedDays(each.window, shortDate),
+    ])
     return [...lines, '', ...below].join('\n')
   })
 }
@@ -292,9 +297,9 @@ export function productsReply(): Tabled {
 }
 
 /**
- * Each card's current window in full, as spendDetail sets it out, in the order of the cards. What a card's purchases
- * in other currencies come to in its own is asked once for all the cards of that home currency: see ratesFor. A
- * card has nothing of it when the rates could not be had.
+ * Each card's current window in full, or its window that closes in `month`, as spendDetail sets it out, in the order
+ * of the cards. What a card's purchases in other currencies come to in its own is asked once for all the cards of
+ * that home currency: see ratesFor. A card has nothing of it when the rates could not be had.
  */
 export async function spendDetails(
   store: Store,
@@ -302,8 +307,9 @@ export async function spendDetails(
   patterns: Pattern[],
   now: Date,
   timeZone: string,
+  month?: Month,
 ): Promise<Tabled[]> {
-  const read = await Promise.all(cards.map((card) => readWindow(store, card, now, timeZone)))
+  const read = await Promise.all(cards.map((card) => readWindow(store, card, now, timeZone, month)))
   const foreignOf = ({ homeCurrency, sums }: ReadWindow) =>
     sums.map(({ currency }) => currency).filter((currency) => currency !== homeCurrency)
   const homes = [...new Set(read.map(({ homeCurrency }) => homeCurrency))]
@@ -318,11 +324,11 @@ export async function spendDetails(
 type ReadWindow = Awaited<ReturnType<typeof readWindow>>
 
 /**
- * A card's current window, in two queries however many purchases there are: the sums, which take in all of them, and
- * the latest to list.
+ * A card's window, in two queries however many purchases there are: the sums, which take in all of them, and the
+ * latest to list.
  */
-async function readWindow(store: Store, card: Card, now: Date, timeZone: string) {
-  const window = currentWindow(card, now, timeZone)
+async function readWindow(store: Store, card: Card, now: Date, timeZone: string, month?: Month) {
+  const window = month ? windowClosingIn(card, month.year, month.month, timeZone) : currentWindow(card, now, timeZone)
   const { start, end } = countedIn(window)
   const [sums, latest] = await Promise.all([
     store.sumByCategory(card.last4, start, end),
@@ -333,7 +339,7 @@ async function readWindow(store: Store, card: Card, now: Date, timeZone: string)
 }
 
 /**
- * A card's current window in full: its purchases from the earliest on, in tables that end with what they come to,
+ * A card's window in full: its purchases from the earliest on, in tables that end with what they come to,
  * and after the tables what the whole window comes to. A card with a product has a table for each group of the
  * product, which ends with the group's limit where it has one, and then how far the spend is towards the product's
  * minimum, when it has one. A card with no product has one table, of all its purchases. It is one rich message. As
@@ -356,7 +362,9 @@ function spendDetail(
   const breakdown = product && breakDown(product, sums, rates)
   // What was spent at a pattern's merchant is counted from the purchases that are listed.
   const onCard = patterns.filter(({ cardLast4 }) => cardLast4 === card.last4)
-  const toCome = product ? toComeByGroup(product, onCard, latest, window, timeZone) : []
+  // Nothing is still to come in a window that has ended.
+  const ended = window.end <= now
+  const toCome = product && !ended ? toComeByGroup(product, onCard, latest, window, timeZone) : []
   const count = sums.reduce((total, sum) => total + sum.count, 0)
   // One formatter for all the dates: see shortDateIn.
   const shortDate = shortDateIn(timeZone)
@@ -385,7 +393,7 @@ function spendDetail(
       ...(toCome.some((minor) => minor > 0) ? [TO_COME_NOTE] : []),
     ],
     [
-      `Total: ${describeTotals({ card, window, totals, count }, timeZone, converted)}`,
+      `Total: ${describeTotals({ card, window, totals, count }, timeZone, converted, ended)}`,
       ...(converted ? [AT_REFERENCE_RATES] : foreign ? [ratesNotFetched(homeCurrency)] : []),
       ...describeCounted(card, window, shortDate),
     ],

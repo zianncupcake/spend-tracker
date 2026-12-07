@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentWindow, dayOf, startOfDay, type WindowRule } from '../src/domain/window'
+import { currentWindow, dayOf, startOfDay, windowClosingIn, type WindowRule } from '../src/domain/window'
 import { BY_PURCHASE_DAY, inCatalogue } from './helpers'
 
 const SINGAPORE = 'Asia/Singapore' // UTC+8 all year
@@ -107,6 +107,20 @@ describe('the window of a card with no product, which counts its last two days i
     expect(singaporeWindow(statementOn(1), '2026-12-31 12:00')).toEqual(
       counting(['2027-01-02', '2027-02-02'], ['2026-12-31', '2027-01-31']),
     )
+  })
+})
+
+describe('the window that closes in a month', () => {
+  const cycle = {
+    ...singaporeDays('2026-08-21', '2026-09-21'),
+    counts: { ...singaporeDays('2026-08-19', '2026-09-19'), days: 2 },
+  }
+
+  it.each<[what: string, card: Card, month: number, window: object]>([
+    ['the cycle that closes on its statement day', { windowType: 'statement', statementDay: 20 }, 9, cycle],
+    ['the month itself, for a calendar card', calendar, 2, singaporeDays('2026-02-01', '2026-03-01')],
+  ])('is %s', (_, card, month, window) => {
+    expect(windowClosingIn(card, 2026, month, SINGAPORE)).toEqual(window)
   })
 })
 
