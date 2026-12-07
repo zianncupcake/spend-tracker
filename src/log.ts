@@ -114,7 +114,7 @@ export interface Events {
     user: number | null
   }
   access_lost: { user: number; told: boolean }
-  reminder: { user: number | null; outcome: 'sent' | 'blocked' | 'failed' }
+  reminder: { user: number | null; outcome: 'sent' | 'blocked' | 'failed' | 'table_failed' }
   review: { user: number | null; outcome: 'offered' | 'nothing' | 'blocked' | 'failed'; offered: number }
   alert: {
     outcome: 'stored' | 'payment' | 'duplicate' | 'unparsed'

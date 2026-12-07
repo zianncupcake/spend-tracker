@@ -9,8 +9,8 @@ import { sendDueReminder } from '../src/reminders'
 import { ChatBlockedError, TelegramError } from '../src/telegram/api'
 import { billDue, NOT_DONE, REMIND_USAGE } from '../src/telegram/texts'
 import { saying } from './ai-helpers'
-import { clock, connectedChat, deps, openChat, outside, sent } from './connect-helpers'
-import { CARDS_HEADER, seconds } from './helpers'
+import { clock, connectedChat, deps, openChat, outside, sent, sentRich } from './connect-helpers'
+import { buy, CARDS_HEADER, linesOf, seconds } from './helpers'
 import { catchConsole } from './log-helpers'
 
 // The reminder that a card's bill is due: when it is due, the command that sets it, and the run that sends it. The
@@ -190,6 +190,35 @@ describe('a reminder that is due', () => {
     expect(dueWhenSent).toBe(seconds('2026-11-12T09:00:00+08:00'))
   })
 
+  it('is followed by its card’s spending in the period that the bill is for, which is last month’s', async () => {
+    const chat = await remindedChat(12)
+    const userId = await chat.userId()
+    await buy(userId, { at: '2026-09-15T09:00:00+08:00', merchant: 'LAST MONTH SHOP' })
+    await buy(userId, { at: '2026-10-05T09:00:00+08:00', merchant: 'THIS MONTH SHOP' })
+    const [send, sendRich] = [vi.spyOn(deps.messenger, 'send'), vi.spyOn(deps.messenger, 'sendRich')]
+
+    await runAt('2026-10-12T09:00:00+08:00')
+
+    expect(sent).toEqual([{ chatId: chat.telegramId, text: billDue('evol ••••1234') }])
+    expect(sentRich.map(({ chatId }) => chatId)).toEqual([chat.telegramId])
+    expect(send.mock.invocationCallOrder[0]).toBeLessThan(sendRich.mock.invocationCallOrder[0])
+    const table = linesOf(sentRich[0].message).join('\n')
+    expect(table).toContain('LAST MONTH SHOP')
+    expect(table).not.toContain('THIS MONTH SHOP')
+  })
+
+  it('is not sent again when the spending after it could not be sent', async () => {
+    const chat = await remindedChat(12)
+    vi.spyOn(deps.messenger, 'sendRich').mockRejectedValue(new Error('A made-up failure'))
+    const logged = catchConsole()
+
+    await runAt('2026-10-12T09:00:00+08:00')
+    await runAt('2026-10-12T09:10:00+08:00')
+
+    expect(sent).toEqual([{ chatId: chat.telegramId, text: billDue('evol ••••1234') }])
+    expect(logged.failures()).toMatchObject([{ event: 'reminder', outcome: 'table_failed' }])
+  })
+
   it('is due at 09:00 in the time zone of its user, which /remind names, and so is the one after it', async () => {
     const chat = openChat()
     await chat.say('/timezone Asia/Tokyo')
@@ -352,7 +381,8 @@ describe('a scheduled run of the Worker', () => {
 
     expect(outside.telegrams.map((message) => message.chat_id)).toEqual(lookFails ? [] : [chat.telegramId])
     expect(outside.listings).toHaveLength(1)
-    expect(logged.events('reminder')).toMatchObject([{ outcome: lookFails ? 'failed' : 'sent' }])
+    // The stand-in for Telegram takes no rich message, so the spending after a reminder is not sent here.
+    expect(logged.events('reminder')[0]).toMatchObject({ outcome: lookFails ? 'failed' : 'sent' })
   })
 })
 
