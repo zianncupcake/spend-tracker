@@ -47,7 +47,8 @@ const CHECKED = {
  * purchases, with the ids, with the key and with the line that it gave.
  */
 const BAD_CARD = "`card` must be the nickname of one of the user's cards, or null for all of them."
-const BAD_ARGUMENT = 'The only arguments are `card` and `more`.'
+const BAD_ARGUMENT = 'The only arguments are `card`, `month` and `more`.'
+const BAD_MONTH = '`month` must be YYYY-MM, no later than 2026-10, or null for the current month.'
 const BAD_PURCHASES = '`purchases` must be a list of purchases.'
 const BAD_IDS = '`ids` must be a list of 1 to 20 purchase ids, each a whole number above zero.'
 const BAD_KEY = '`category` must be a category key: the word before the equals sign.'
@@ -125,6 +126,7 @@ describe('a call of a tool that acts', () => {
     // The card is one of the user's, and the message need not name it: to show what was spent changes nothing.
     // Whether there is more to do is no argument of the action, and with no more there is nothing to go on with.
     ['show_spending', { card: 'visa', more: false }, { kind: 'show', card: 'visa' }],
+    ['show_spending', { card: null, month: '2026-09' }, { kind: 'show', month: { year: 2026, month: 9 } }],
     [
       'add_purchases',
       { card: 'evol', category: 'other', purchases: [GIVEN] },
@@ -200,8 +202,11 @@ describe('a call of a tool that acts', () => {
 
   it.each<[what: string, tool: string, args: unknown, said: string]>([
     ['a card to show that the user has not got', 'show_spending', { card: 'amex' }, BAD_CARD],
-    // A month that was passed over would have the current month shown, for a question about another.
-    ['an argument beside the card to show', 'show_spending', { card: 'evol', more: false, month: '9' }, BAD_ARGUMENT],
+    // An argument that was passed over would have something shown other than what the model asked for.
+    ['an argument beside the card to show', 'show_spending', { card: 'evol', from: '2026-09-01' }, BAD_ARGUMENT],
+    ['a month that is not YYYY-MM', 'show_spending', { card: null, month: '2026-9' }, BAD_MONTH],
+    // A model that guessed the wrong year can call again with the right one.
+    ['a month still to come', 'show_spending', { card: null, month: '2026-11' }, BAD_MONTH],
     ['purchases that are no list', 'add_purchases', { card: 'evol', purchases: GIVEN }, BAD_PURCHASES],
     ['no ids', 'set_category', { ids: [], category: 'other' }, BAD_IDS],
     ['21 ids', 'set_category', { ids: Array.from({ length: 21 }, (_, at) => at + 1), category: 'other' }, BAD_IDS],

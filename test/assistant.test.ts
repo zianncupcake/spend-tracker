@@ -63,7 +63,11 @@ const TOOLS = [
       name: 'show_spending',
       parameters: {
         type: 'object',
-        properties: { card: { type: ['string', 'null'] }, more: { type: 'boolean' } },
+        properties: {
+          card: { type: ['string', 'null'] },
+          month: { type: ['string', 'null'] },
+          more: { type: 'boolean' },
+        },
         required: ['card', 'more'],
       },
     },
@@ -383,6 +387,26 @@ describe('a message that asks for several things', () => {
     // The first thing stays done, and the question is one whose things were done, as far as they were.
     expect(await chat.lines('/cards')).toContain('travel | ••••1234 | calendar month | - | - | -')
     expect(logged.events('question')).toMatchObject([{ outcome: 'acted', requests: 2, actions: 1 }])
+  })
+})
+
+describe('a question about what was spent in an earlier month', () => {
+  it("is answered with that month's window, as one that has ended, and not the current one", async () => {
+    const chat = await chatWithCard()
+    const userId = await chat.userId()
+    await buy(userId, { at: '2026-09-15T09:30:00+08:00', merchant: 'SEPTEMBER SHOP' })
+    await buy(userId, { merchant: 'OCTOBER SHOP' })
+    outside.model = [calling(['call_1', 'show_spending', { card: 'evol', month: '2026-09', more: false }])]
+    const before = sentRich.length
+
+    await chat.ask('what did I spend on evol in september')
+
+    const [shown, ...more] = sentRich.slice(before).map(({ message }) => linesOf(message))
+    expect(more).toEqual([])
+    expect(shown[0]).toBe('evol ••••1234: 1 Sep to 30 Sep')
+    expect(shown.join('\n')).toContain('SEPTEMBER SHOP')
+    expect(shown.join('\n')).not.toContain('OCTOBER SHOP')
+    expect(shown).toContainEqual(expect.stringMatching(/^Total: .*, reset 1 Oct$/))
   })
 })
 

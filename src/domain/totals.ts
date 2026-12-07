@@ -1,5 +1,5 @@
 import type { Card, Store } from '../store'
-import { countedIn, currentWindow, type SpendWindow } from './window'
+import { countedIn, currentWindow, windowClosingIn, type Month, type SpendWindow } from './window'
 
 export interface CardTotals {
   card: Card
@@ -9,11 +9,19 @@ export interface CardTotals {
   count: number
 }
 
-/** What has been spent on each card in its current window. */
-export function cardTotals(store: Store, cards: Card[], now: Date, timeZone: string): Promise<CardTotals[]> {
+/** What has been spent on each card in its current window, or in the window that closes in `month`. */
+export function cardTotals(
+  store: Store,
+  cards: Card[],
+  now: Date,
+  timeZone: string,
+  month?: Month,
+): Promise<CardTotals[]> {
   return Promise.all(
     cards.map(async (card) => {
-      const window = currentWindow(card, now, timeZone)
+      const window = month
+        ? windowClosingIn(card, month.year, month.month, timeZone)
+        : currentWindow(card, now, timeZone)
       const { start, end } = countedIn(window)
       const sums = await store.sumByCurrency(card.last4, start, end)
       return {

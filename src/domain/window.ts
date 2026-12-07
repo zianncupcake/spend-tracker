@@ -17,6 +17,12 @@ export interface SpendWindow {
   counts?: { start: Date; end: Date; days: number }
 }
 
+/** A month of the calendar: `month` is 1 to 12. */
+export interface Month {
+  year: number
+  month: number
+}
+
 const DAY_MS = 86_400_000
 
 /**
@@ -56,30 +62,45 @@ type WallClock = (instant: number) => number
  * `counts`.
  */
 export function currentWindow(card: Windowed, now: Date, timeZone: string): SpendWindow {
-  const clock = wallClock(timeZone)
   // A window is the current one from so many days before it starts. So the day that tells which window it is, which
   // `today` is here, is the day that it will be in as many days.
-  const days = productOf(card.product)?.daysCountedInNext ?? DAYS_COUNTED_IN_NEXT
-  const early = days * DAY_MS
-  const today = new Date(clock(now.getTime()) + early)
+  const today = new Date(wallClock(timeZone)(now.getTime()) + daysCountedOf(card) * DAY_MS)
   const year = today.getUTCFullYear()
   const month = today.getUTCMonth()
+  const closingMonth = today.getTime() < boundary(card, year, month) ? month : month + 1
+  return windowClosingIn(card, year, closingMonth + 1, timeZone)
+}
 
-  // A calendar month is the cycle that closes on the last day of every month.
-  const closeDay = card.windowType === 'calendar' ? 31 : card.statementDay
-  // Midnight after a month's close day, where one cycle ends and the next
-  // begins. Date.UTC carries a month or day outside its range over, so month
-  // -1 is last December and day 32 of a 31-day month is the 1st of the next.
-  const boundary = (m: number) => Date.UTC(year, m, Math.min(closeDay, daysInMonth(year, m)) + 1)
-
-  const closingMonth = today.getTime() < boundary(month) ? month : month + 1
-  const [start, end] = [boundary(closingMonth - 1), boundary(closingMonth)]
+/**
+ * The window that closes in a month: for a calendar card the month itself, and for a statement card the cycle that
+ * closes on that month's statement day. `month` is 1 to 12, and 13 is January of the next year. It has `counts` as
+ * `currentWindow` has them.
+ */
+export function windowClosingIn(card: Windowed, year: number, month: number, timeZone: string): SpendWindow {
+  const clock = wallClock(timeZone)
+  const days = daysCountedOf(card)
+  const early = days * DAY_MS
+  const [start, end] = [boundary(card, year, month - 2), boundary(card, year, month - 1)]
   const between = (from: number, to: number) => ({
     start: new Date(toInstant(from, clock)),
     end: new Date(toInstant(to, clock)),
   })
   if (days === 0) return between(start, end)
   return { ...between(start, end), counts: { ...between(start - early, end - early), days } }
+}
+
+function daysCountedOf(card: Windowed): number {
+  return productOf(card.product)?.daysCountedInNext ?? DAYS_COUNTED_IN_NEXT
+}
+
+/**
+ * Midnight, as wall time, after the close day of a month (0 to 11), where one cycle ends and the next begins. A
+ * calendar month is the cycle that closes on the last day of every month. Date.UTC carries a month or day outside
+ * its range over, so month -1 is last December and day 32 of a 31-day month is the 1st of the next.
+ */
+function boundary(card: WindowRule, year: number, month: number): number {
+  const closeDay = card.windowType === 'calendar' ? 31 : card.statementDay
+  return Date.UTC(year, month, Math.min(closeDay, daysInMonth(year, month)) + 1)
 }
 
 /** The stretch of time whose purchases the window counts, in unix seconds: `start <= occurred_at < end`. */

@@ -30,6 +30,7 @@ import {
   plain,
   purchaseRow,
   rowsOwnedBy,
+  SPEND_HEADER,
   sumRow,
   tableOf,
   userCount,
@@ -211,6 +212,19 @@ describe('what was spent, when the assistant makes out that it is to be shown', 
     expect(linesOf(shown)).toHaveLength(1 + 6 + 2)
     expect(linesOf(shown)).toContain('card-3 | SGD 12.40 | 1 | 29 Sep to 29 Oct | 1 Nov')
     expect(shown).toEqual(await chat.rich('/spend'))
+  })
+
+  it('is shown for an earlier month in the one table, for a user with six cards: each window as one that has ended', async () => {
+    const chat = openChat()
+    for (let card = 1; card <= 6; card++) await chat.say(`/addcard card-${card} 000${card} calendar`)
+    await buy(await chat.userId(), { cardLast4: '0003', at: '2026-09-15T09:30:00+08:00' })
+    acting({ kind: 'show', month: { year: 2026, month: 9 } })
+
+    const [shown, ...more] = (await told(chat)).rich
+
+    expect(more).toEqual([])
+    expect(linesOf(shown)[0]).toBe(SPEND_HEADER.replace('Resets', 'Reset'))
+    expect(linesOf(shown)).toContain('card-3 | SGD 12.40 | 1 | 30 Aug to 28 Sep | 1 Oct')
   })
 
   it('is answered with how to add a card, for a user who has none', async () => {

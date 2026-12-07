@@ -38,6 +38,7 @@ import { codeOf } from '../catalogue/merchants'
 import type { Product } from '../catalogue/types'
 import type { Deps } from '../deps'
 import { placedOn } from '../domain/sorting'
+import { dayOf, type Month } from '../domain/window'
 import { Failure, log, logFailure, TOOL_NAMES, type Events } from '../log'
 import type { Report } from '../mcc-lookup'
 import { LIST_SCHEMA, TRANSACTIONS } from '../mcp/server'
@@ -100,17 +101,18 @@ const COMMAND_LINE = /^\/[^\p{Cc}\p{Zl}\p{Zp}]*$/u
 const THE_KEY = 'the word before the equals sign'
 
 /**
- * What the model is told of showing a user what they have spent: when to call show_spending, that the bot then
- * shows it, and that the model is to write none of it out. It is one line of what the model is told before the
- * question: see `systemMessage`. A model that was not told so was seen to write the spending out itself, from what
- * it had read with its tools.
+ * What the model is told of showing a user what they have spent: when to call show_spending, for which month, that
+ * the bot then shows it, and that the model is to write none of it out. It is one line of what the model is told
+ * before the question: see `systemMessage`. A model that was not told so was seen to write the spending out itself,
+ * from what it had read with its tools.
  */
 const SHOWN_NOT_WRITTEN =
   'When the user asks what they have spent, or to see or list their purchases or transactions, or for a breakdown, ' +
   'a total or what is left of a limit, call show_spending and write nothing else: the bot then shows it in tables, ' +
-  "for each card's current statement month or calendar month. Never write those out yourself. find_purchases is " +
-  'for your own reading, to find the id of a purchase or to answer what the tables do not show, such as an earlier ' +
-  'month or one merchant: the user is shown none of what it returns.'
+  "for each card's statement month or calendar month. Never write those out yourself. Give month as YYYY-MM when " +
+  'they name an earlier month, such as "last month" or "in March", and null for the current one. find_purchases is ' +
+  'for your own reading, to find the id of a purchase or to answer what the tables do not show, such as one ' +
+  'merchant: the user is shown none of what it returns.'
 
 /**
  * What the model is told of a message that asks for several things: to call for one at a time, and to say with
@@ -162,12 +164,16 @@ const TOOLS: Tool[] = [
     function: {
       name: 'show_spending',
       description:
-        'Shows the user what they have spent in the current statement month or calendar month, in tables: every ' +
-        'purchase, the total of each category, and what is left of each limit.',
+        'Shows the user what they have spent in a statement month or calendar month, in tables: every purchase, the ' +
+        'total of each category, and what is left of each limit.',
       parameters: {
         type: 'object',
         properties: {
           card: { type: ['string', 'null'], description: 'A card nickname, or null for every card.' },
+          month: {
+            type: ['string', 'null'],
+            description: 'YYYY-MM for an earlier month, or null for the current one.',
+          },
           more: MORE_TO_COME,
         },
         required: ['card', 'more'],
@@ -284,9 +290,10 @@ const ACTING = TOOL_NAMES.filter((name) => name !== 'find_purchases' && name !==
 export type Action =
   /**
    * Show what the user has spent: on their card with that nickname, or on every card when there is none. The
-   * nickname is that of one of the user's cards, as they were when the call was checked.
+   * nickname is that of one of the user's cards, as they were when the call was checked. With a `month`, no later
+   * than the current one, each card's window that closes in it is shown, and its current window without one.
    */
-  | { kind: 'show'; card?: string }
+  | { kind: 'show'; card?: string; month?: Month }
   /** Add purchases. `reading` has been through `checkPurchases` in ./photo. */
   | { kind: 'add'; reading: Extract<PhotoReading, { status: 'read' | 'nothing' }> }
   /** Sort purchases, by their ids, into a category, by its key. Neither is checked against what is stored. */
@@ -841,24 +848,28 @@ function wantedBy({ name, arguments: written }: ToolCall['function'], asked: Ask
  *
  * The card of show_spending is the nickname of one of the user's cards, written as it is there.
  * Null stands for every card, and so does a card that is left out. The user need not have named the card, as they
- * must for add_purchases: to show what was spent on a card changes nothing. An argument that the tool has not got is
- * not passed over, as one of find_purchases is not: a model that gave a month with its call would be shown the
- * current month, for a question about another. It is here that such a call is turned back, and not in the schema
- * that the tool is offered with: the provider refuses a request whose call does not keep to the schema, and the
- * model could then be told nothing.
+ * must for add_purchases: to show what was spent on a card changes nothing. Its month is checked by `monthIn`, and
+ * null or none is the current one. An argument that the tool has not got is not passed over, as one of
+ * find_purchases is not: the user would be shown something other than what the model took it to ask for. It is
+ * here that such a call is turned back, and not in the schema that the tool is offered with: the provider refuses a
+ * request whose call does not keep to the schema, and the model could then be told nothing.
  */
 function actionOf(name: string, given: Record<string, unknown>, { question, cards, timeZone, now }: Asked): Action {
   switch (name) {
     case 'show_spending': {
-      if (Object.keys(given).some((argument) => argument !== 'card')) {
-        throw new ToolError('The only arguments are `card` and `more`.')
+      if (Object.keys(given).some((argument) => argument !== 'card' && argument !== 'month')) {
+        throw new ToolError('The only arguments are `card`, `month` and `more`.')
       }
-      const { card } = given
-      if (card === null || card === undefined) return { kind: 'show' }
-      if (typeof card !== 'string' || !cards.some(({ nickname }) => nickname === card)) {
-        throw new ToolError("`card` must be the nickname of one of the user's cards, or null for all of them.")
+      const { card, month } = given
+      const action: Extract<Action, { kind: 'show' }> = { kind: 'show' }
+      if (card !== null && card !== undefined) {
+        if (typeof card !== 'string' || !cards.some(({ nickname }) => nickname === card)) {
+          throw new ToolError("`card` must be the nickname of one of the user's cards, or null for all of them.")
+        }
+        action.card = card
       }
-      return { kind: 'show', card }
+      if (month !== null && month !== undefined) action.month = monthIn(month, now, timeZone)
+      return action
     }
     case 'add_purchases':
       try {
@@ -899,6 +910,20 @@ function actionOf(name: string, given: Record<string, unknown>, { question, card
 /** Whether what the model gave is the id of a purchase, as far as that can be told from it: see `actionOf`. */
 function isId(given: unknown): given is number {
   return typeof given === 'number' && Number.isSafeInteger(given) && given > 0
+}
+
+/**
+ * The month that the model gave as YYYY-MM, which is to be no later than the current one in the time zone: a model
+ * that guessed the wrong year is told so, and can call again.
+ */
+function monthIn(given: unknown, now: Date, timeZone: string): Month {
+  const current = dayOf(now, timeZone)
+  const latest = `${current.year}-${String(current.month).padStart(2, '0')}`
+  const written = typeof given === 'string' ? /^(\d{4})-(0[1-9]|1[0-2])$/.exec(given) : null
+  if (!written || written[0] > latest) {
+    throw new ToolError(`\`month\` must be YYYY-MM, no later than ${latest}, or null for the current month.`)
+  }
+  return { year: Number(written[1]), month: Number(written[2]) }
 }
 
 /**
