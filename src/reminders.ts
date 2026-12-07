@@ -1,13 +1,16 @@
-// The sending of the reminders of cards' bills, by the scheduled run. When a reminder is due is worked out in
-// ./domain/reminder.
+// The sending of the reminders of cards' bills, by the scheduled run, each followed by the spending of the period
+// that the bill is for. When a reminder is due is worked out in ./domain/reminder.
 
 import type { Deps } from './deps'
 import { nextReminder } from './domain/reminder'
-import { dayOf, startOfDay } from './domain/window'
+import { dayOf, lastClosedMonth, startOfDay } from './domain/window'
 import { log, logFailure } from './log'
+import { storeFor } from './store'
 import { findDueReminder, moveReminder, type DueReminder } from './store-reminders'
 import { ChatBlockedError } from './telegram/api'
 import { maskLast4 } from './telegram/format'
+import { spendDetails } from './telegram/replies'
+import { sendReply } from './telegram/sending'
 import { billDue } from './telegram/texts'
 
 const DAY = 86_400
@@ -49,9 +52,26 @@ export async function sendDueReminder(deps: Deps): Promise<void> {
       throw error
     }
     log('reminder', { user: due.ownerId, outcome: 'sent' })
+    // Outside the try above, so that a failure here does not have the reminder sent again.
+    try {
+      await sendBillSpend(deps, due, date)
+    } catch (error) {
+      logFailure('reminder', error, { user: due.ownerId, outcome: 'table_failed' })
+    }
   } catch (error) {
     logFailure('reminder', error, { user: due?.ownerId ?? null, outcome: 'failed' })
   }
+}
+
+/** Sends the table of the card's spending in the period that its bill is for, when the card is still there. */
+async function sendBillSpend({ db, messenger }: Deps, due: DueReminder, now: Date): Promise<void> {
+  const store = storeFor(db, due.ownerId)
+  const card = (await store.listCards()).find(({ last4 }) => last4 === due.last4)
+  if (!card) return
+  const month = lastClosedMonth(card, now, due.timezone)
+  // A window that has ended has no pattern amounts still to come, so the patterns are not read.
+  const [table] = await spendDetails(store, [card], [], now, due.timezone, month)
+  await sendReply(messenger, due.chatId, table)
 }
 
 /** Unix seconds of where the day of an instant ends in the time zone. */

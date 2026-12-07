@@ -89,6 +89,16 @@ export function windowClosingIn(card: Windowed, year: number, month: number, tim
   return { ...between(start, end), counts: { ...between(start - early, end - early), days } }
 }
 
+/**
+ * The month whose window, by `windowClosingIn`, is the latest to have ended at `now`: for a statement card the last
+ * statement that closed, which is the one that a bill is due for.
+ */
+export function lastClosedMonth(card: Windowed, now: Date, timeZone: string): Month {
+  const { year, month } = dayOf(now, timeZone)
+  if (windowClosingIn(card, year, month, timeZone).end <= now) return { year, month }
+  return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 }
+}
+
 function daysCountedOf(card: Windowed): number {
   return productOf(card.product)?.daysCountedInNext ?? DAYS_COUNTED_IN_NEXT
 }

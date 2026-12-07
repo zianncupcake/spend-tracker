@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { currentWindow, dayOf, startOfDay, windowClosingIn, type WindowRule } from '../src/domain/window'
+import {
+  currentWindow,
+  dayOf,
+  lastClosedMonth,
+  startOfDay,
+  windowClosingIn,
+  type WindowRule,
+} from '../src/domain/window'
 import { BY_PURCHASE_DAY, inCatalogue } from './helpers'
 
 const SINGAPORE = 'Asia/Singapore' // UTC+8 all year
@@ -121,6 +128,16 @@ describe('the window that closes in a month', () => {
     ['the month itself, for a calendar card', calendar, 2, singaporeDays('2026-02-01', '2026-03-01')],
   ])('is %s', (_, card, month, window) => {
     expect(windowClosingIn(card, 2026, month, SINGAPORE)).toEqual(window)
+  })
+})
+
+describe('the month whose window closed last', () => {
+  it.each<[what: string, card: Card, local: string, month: object]>([
+    ['last December, for a calendar card in January', calendar, '2027-01-12 09:00', { year: 2026, month: 12 }],
+    ['this month, after a statement card’s close day', closingOn(10), '2026-10-11 00:00', { year: 2026, month: 10 }],
+    ['last month, on a statement card’s close day', closingOn(10), '2026-10-10 23:59', { year: 2026, month: 9 }],
+  ])('is %s', (_, card, local, month) => {
+    expect(lastClosedMonth(card, new Date(`${local.replace(' ', 'T')}:00+08:00`), SINGAPORE)).toEqual(month)
   })
 })
 
