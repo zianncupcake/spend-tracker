@@ -278,11 +278,13 @@ export interface Section {
 /**
  * The bot's answer to a question that card_rules looked at codes for, in the place of the model's, as a model was
  * seen to contradict what it was given: the codes, with what placed them and which of them are `assumed`, then each
- * card, with whether the codes earn its bonus and what its terms say of them. The words of the terms are the
- * catalogue's: no model has written them.
+ * card, with whether the codes earn its bonus and what its terms say of them, and the same for each payment service
+ * that the merchant can be paid through. The words of the terms are the catalogue's: no model has written them.
  */
-export function checkedSections({ merchants, cards, products, rows }: Checked, assumed: number[]): Section[] {
-  const code = ({ mcc }: { mcc: number }) => String(mcc).padStart(4, '0')
+export function checkedSections(
+  { merchants, cards, products, rows, paidThrough }: Checked,
+  assumed: number[],
+): Section[] {
   const evidence = [
     ...merchants.map(({ merchant, found }) => foundLine(merchant, found)),
     ...(assumed.length > 0 ? [assumedCodes(assumed)] : []),
@@ -296,15 +298,27 @@ export function checkedSections({ merchants, cards, products, rows }: Checked, a
   }
   const each = cards.map((card, at): Section => {
     const { name, termsUrl } = products[at]
-    // A mark alone when the card counts every code alike, else the codes that it counts alike before each mark.
-    const marks = [...Map.groupBy(rows, ({ on }) => bonusMark(on[at].bonus, on[at].group))]
-    const bonus =
-      marks.length === 1 ? marks[0][0] : marks.map(([mark, held]) => `${held.map(code).join(', ')}: ${mark}`).join('; ')
-    const same = [...Map.groupBy(rows, ({ on }) => on[at].why.status).values()]
-    const why = same.map((held) => whySaid(held[0].on[at].why, held.map(code)))
-    return { heading: `${card} (${name})`, lines: [`bonus: ${bonus}`, `evidence: ${why.join(' ')} ${termsUrl}`] }
+    const { bonus, why } = countedOn(rows, at)
+    // Only where the service changes what the card makes of the purchase.
+    const through = paidThrough.flatMap(({ service, rows }) => {
+      const counted = countedOn(rows, at)
+      const same = counted.bonus === bonus && counted.why === why
+      return same ? [] : [`if paid through ${service}: ${counted.bonus} ${counted.why}`]
+    })
+    return { heading: `${card} (${name})`, lines: [`bonus: ${bonus}`, `evidence: ${why} ${termsUrl}`, ...through] }
   })
   return [mcc, ...each]
+}
+
+/** Whether the card at `at` earns its bonus on the rows' codes, and what its terms say of them. */
+function countedOn(rows: Checked['rows'], at: number): { bonus: string; why: string } {
+  const code = ({ mcc }: { mcc: number }) => String(mcc).padStart(4, '0')
+  // A mark alone when the card counts every code alike, else the codes that it counts alike before each mark.
+  const marks = [...Map.groupBy(rows, ({ on }) => bonusMark(on[at].bonus, on[at].group))]
+  const bonus =
+    marks.length === 1 ? marks[0][0] : marks.map(([mark, held]) => `${held.map(code).join(', ')}: ${mark}`).join('; ')
+  const same = [...Map.groupBy(rows, ({ on }) => on[at].why.status).values()]
+  return { bonus, why: same.map((held) => whySaid(held[0].on[at].why, held.map(code))).join(' ') }
 }
 
 function whySaid(why: Why, codes: string[]): string {
@@ -313,6 +327,11 @@ function whySaid(why: Why, codes: string[]): string {
   switch (why.status) {
     case 'by_name':
       return `${subject} placed by the merchant's name, not by its code.`
+    case 'excluded_name':
+      return (
+        `${subject} not counted at all, for the bonus or the minimum spend, when the statement names the merchant ` +
+        `${why.name}. ${quotes([why.quoted])}`
+      )
     case 'blacklisted':
       return `${subject} on the blacklist. ${quotes([why.quoted])}`
     case 'whitelisted':

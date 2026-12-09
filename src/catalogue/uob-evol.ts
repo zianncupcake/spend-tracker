@@ -43,6 +43,45 @@ const NOT_TRANSACTIONS_MCCS = [
   9405,
 ]
 
+// The transaction descriptions of item (l) of the same definition, as the terms write them, in their order.
+const NOT_TRANSACTIONS_NAMES = [
+  'AXS*',
+  'CITY INDEX*',
+  'EZ LINK*',
+  'EZ-LINK *',
+  'EZLINK*',
+  'EZLINKS*',
+  'FLASHPAY*',
+  'NETSFLASHPAY*',
+  'MB * MONEYBOOKERS.COM',
+  'OANDA ASIA PAC',
+  'OANDAASIAPA',
+  'PAYPAL * OANDAASIAPA',
+  'PLUS500',
+  'PLUS500UK LIMITED',
+  'PAYPAL* PLUS500',
+  'PAYPAL* PLUS500.COM',
+  'PAYPAL * CAPITALROYA',
+  'PAYPAL * BIZCONSULTA',
+  'Saxo Cap Mkts Pts Ltd',
+  'SKR*PLUS500CY LTD',
+  'SKR*SKRILL.COM',
+  'TRANSIT*',
+  'WWW.IGMARKETS.COM.SG',
+  'WWW.MYEZLINK.COM.SG',
+  'WWW.PLUS500.CO.UK',
+  'SP Digital*',
+  'SP Services*',
+  'AMAZE* TRANSIT*',
+  'IPAYMY*',
+  'RWS-LEVY*',
+  'SMOOVE PAY*',
+  'SINGPOST-SAM*',
+  'RazerPay*',
+  'NORWDS*',
+  'AMAZE*',
+]
+
 export const uobEvol: Product = {
   key: 'uob-evol',
   bank: 'uob',
@@ -58,6 +97,12 @@ export const uobEvol: Product = {
       quote: 'any transaction made with the following Merchant Category Codes (MCC)',
       category: 'other',
       codes: NOT_TRANSACTIONS_MCCS,
+    },
+    excludedNames: {
+      clause: 'Definition of Transactions, item (l)',
+      quote: 'any transaction made with the following transaction descriptions',
+      category: 'other',
+      names: NOT_TRANSACTIONS_NAMES,
     },
     byPayment: [
       { clause: 'Clause 17', quote: 'Transactions made via the internet based on system indicators' },

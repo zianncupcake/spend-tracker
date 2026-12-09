@@ -92,3 +92,13 @@ export function codeOf(merchant: string): number | undefined {
   const holds = namedIn(merchant)
   return NAMES.find(({ name }) => holds(name))?.mcc
 }
+
+// Merchants that can be paid through a payment service, which the statement then names in the merchant's place: the
+// owner's own notes. A card's terms can take that name out where they count the merchant's.
+const PAID_THROUGH: [name: string, service: string][] = [['sistic', 'AXS']]
+
+/** The payment service that the merchant can be paid through. Undefined for one that none of the names above names. */
+export function paidThrough(merchant: string): string | undefined {
+  const holds = namedIn(merchant)
+  return PAID_THROUGH.find(([name]) => holds(lettersOf(name)))?.[1]
+}

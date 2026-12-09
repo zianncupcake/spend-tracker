@@ -4,6 +4,7 @@ import { DEFAULT_BASE_URL, DEFAULT_DECISION_MODEL, DEFAULT_MODEL, DEFAULT_VISION
 import { dbsWomansWorld } from '../src/catalogue/dbs-womans-world'
 import { hsbcRevolution } from '../src/catalogue/hsbc-revolution'
 import { mccName } from '../src/catalogue/mcc-names'
+import { paidThrough } from '../src/catalogue/merchants'
 import { uobEvol } from '../src/catalogue/uob-evol'
 import { depsFor } from '../src/deps'
 import { storeFor } from '../src/store'
@@ -679,6 +680,22 @@ describe("the bot's own sections after an answer that card_rules was called for"
     const { clause } = hsbcRevolution.eligibility.whitelist!
     const quoted = lines.find((line) => line.includes(clause))
     expect(quoted).toContain(hsbcRevolution.termsUrl)
+  })
+
+  const { clause, quote } = uobEvol.eligibility.excludedNames!
+  it.each([
+    // The terms take the statement's name out.
+    ['evol', uobEvol, [clause, quote]],
+    // A rule places the statement's name, where 7922 would have depended on how it was paid.
+    ['dbs', dbsWomansWorld, []],
+  ])('say for a merchant paid through a service what the %s card makes of that', async (card, product, quoted) => {
+    outside.stores = [{ Store: 'SISTIC', MCC: '7922' }]
+    const asked = [calling(['call_1', 'card_rules', { merchant: 'SISTIC' }]), saying('A made-up answer.')]
+    const { lines } = await replyTo(asked, (chat) => chat.say('/addcard evol 1234 calendar uob-evol'))
+
+    const through = lines[lines.indexOf(`${card} (${product.name})`) + 3]
+    expect(through.startsWith(`if paid through ${paidThrough('SISTIC')}: ${bonusMark('no', undefined)} `)).toBe(true)
+    for (const words of quoted) expect(through).toContain(words)
   })
 
   it("are not there, and the model's answer is, when card_rules was asked about no merchant and no code", async () => {

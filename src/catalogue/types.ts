@@ -50,6 +50,11 @@ export interface Eligibility {
   whitelist?: Quoted
   /** Codes that the terms take out, which are placed in `category`. */
   blacklist?: Quoted & { codes: Mcc[]; category: string }
+  /**
+   * Statement names that the terms take out, as they write them, which are placed in `category`. A merchant has one
+   * when its text begins with the name's letters and digits: a `*` of the terms stands for whatever follows.
+   */
+  excludedNames?: Quoted & { names: string[]; category: string }
   /** The bonus has no whitelist of codes and goes by how a purchase is paid. */
   byPayment?: Quoted[]
 }

@@ -34,7 +34,7 @@ import {
   type Why,
 } from '../catalogue'
 import { mccName } from '../catalogue/mcc-names'
-import { codeOf } from '../catalogue/merchants'
+import { codeOf, paidThrough } from '../catalogue/merchants'
 import type { Product } from '../catalogue/types'
 import type { Deps } from '../deps'
 import { placedOn } from '../domain/sorting'
@@ -364,12 +364,15 @@ export type Answer =
  * only the best card and none of the sources: each merchant that it was asked about, with the stores that the lookup
  * reports, and a row for each code that it looked at, in that order, with how each of `cards` counts it. `cards` are
  * the nicknames of the user's cards that are linked to a product, and `products` are those products, in that order.
+ * `paidThrough` has each payment service that one of the merchants can be paid through, with `rows` counted again
+ * at the service: see `paidThrough` in ../catalogue/merchants.
  */
 export interface Checked {
   merchants: { merchant: string; found: Found }[]
   cards: string[]
   products: Product[]
   rows: { mcc: number; name?: string; on: { bonus: Bonus; group?: string; why: Why }[] }[]
+  paidThrough: { service: string; rows: Checked['rows'] }[]
 }
 
 /**
@@ -787,16 +790,25 @@ function toolsFor(deps: Deps, user: User, store: Store, asked: Asked, taken: Tak
     },
     checked: (): Checked | undefined => {
       if (merchants.length === 0 && codes.size === 0) return undefined
-      const rows = [...codes].map(([mcc, merchant]) => ({
-        mcc,
-        name: mccName(mcc),
-        on: asked.linked.map(({ product }) => {
+      const counted = (mcc: number, merchant: string | undefined) =>
+        asked.linked.map(({ product }) => {
           const { group, bonus } = placing(product, codePlaced(product, mcc, merchant)?.category)
           return { bonus, group: group?.name, why: whyOf(product, mcc, merchant) }
-        }),
-      }))
+        })
+      const rows = [...codes].map(([mcc, merchant]) => ({ mcc, name: mccName(mcc), on: counted(mcc, merchant) }))
+      // Every code is counted at a service, as the model can give a merchant's codes in a call that names no merchant.
+      const services = new Set(merchants.flatMap(({ merchant }) => paidThrough(merchant) ?? []))
       const cards = asked.linked.map(({ nickname }) => nickname)
-      return { merchants, cards, products: asked.linked.map(({ product }) => product), rows }
+      return {
+        merchants,
+        cards,
+        products: asked.linked.map(({ product }) => product),
+        rows,
+        paidThrough: [...services].map((service) => ({
+          service,
+          rows: rows.map((row) => ({ ...row, on: counted(row.mcc, service) })),
+        })),
+      }
     },
   }
 }
