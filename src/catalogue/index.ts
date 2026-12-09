@@ -1,7 +1,7 @@
 import { dbsWomansWorld } from './dbs-womans-world'
 import { hsbcRevolution } from './hsbc-revolution'
 import { mccName } from './mcc-names'
-import { codeOf } from './merchants'
+import { codeOf, lettersOf } from './merchants'
 import { ocbcRewards } from './ocbc-rewards'
 import type { Category, Group, Mcc, Product, Quoted } from './types'
 import { uobEvol } from './uob-evol'
@@ -172,10 +172,14 @@ export function rulesForCode(mcc: number, merchant: string | undefined) {
 
 /**
  * Where the product places a purchase of the code, at the merchant when one is named: by its rules alone, with a
- * name that the product lists before the code, as in `startingCategory`. A code that the terms take out is placed
- * here and not in `ruledByCode`, as how real purchases are sorted does not go by it.
+ * name that the product lists before the code, as in `startingCategory`. A name or a code that the terms take out is
+ * placed here and not in `ruledByName` or `ruledByCode`, as how real purchases are sorted does not go by it.
  */
 export function codePlaced(product: Product, mcc: number, merchant: string | undefined): Placed | undefined {
+  const { excludedNames } = product.eligibility
+  if (excludedNames && excludedName(product, merchant) !== undefined) {
+    return { category: excludedNames.category, by: 'name' }
+  }
   const byName = merchant === undefined ? undefined : ruledByName(product, merchant)
   if (byName !== undefined) return { category: byName, by: 'name' }
   const { blacklist } = product.eligibility
@@ -184,17 +188,27 @@ export function codePlaced(product: Product, mcc: number, merchant: string | und
   return byCode === undefined ? undefined : { category: byCode, by: 'code' }
 }
 
+/** The name of `excludedNames` that the merchant has, as the terms write it: see Eligibility. */
+function excludedName(product: Product, merchant: string | undefined): string | undefined {
+  if (merchant === undefined) return undefined
+  const letters = lettersOf(merchant)
+  return product.eligibility.excludedNames?.names.find((name) => letters.startsWith(lettersOf(name)))
+}
+
 /** What the terms of a product make of a code: see `whyOf`. */
 export type Why =
   | { status: 'by_name' }
+  | { status: 'excluded_name'; quoted: Quoted; name: string }
   | { status: 'blacklisted' | 'whitelisted'; quoted: Quoted }
   | { status: 'not_whitelisted'; quoted: Quoted; hasBlacklist: boolean }
   | { status: 'by_payment'; quoted: Quoted[]; hasBlacklist: boolean }
 
 /** Why the product counts a purchase of the code as it does, in the order that `codePlaced` goes by. */
 export function whyOf(product: Product, mcc: number, merchant: string | undefined): Why {
+  const { whitelist, blacklist, byPayment, excludedNames } = product.eligibility
+  const excluded = excludedName(product, merchant)
+  if (excludedNames && excluded !== undefined) return { status: 'excluded_name', quoted: excludedNames, name: excluded }
   if (merchant !== undefined && ruledByName(product, merchant) !== undefined) return { status: 'by_name' }
-  const { whitelist, blacklist, byPayment } = product.eligibility
   if (blacklist && holds(blacklist.codes, mcc)) return { status: 'blacklisted', quoted: blacklist }
   const hasBlacklist = blacklist !== undefined
   if (whitelist === undefined) return { status: 'by_payment', quoted: byPayment ?? [], hasBlacklist }
